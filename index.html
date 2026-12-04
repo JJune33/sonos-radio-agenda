@@ -28,6 +28,18 @@
       <section class="sonos-control panel ra-paper">
         <div class="sonos-intro"><span class="speaker-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="2.5" width="14" height="19" rx="3"/><circle cx="12" cy="14" r="4"/><circle cx="12" cy="6.5" r="1"/></svg></span><div><strong>SONOS CONNECTIE</strong><small id="sonosMessage">Koppel je Sonos-account om favorieten op te halen.</small></div></div>
         <div class="control-right"><label class="select-wrap hidden" id="householdWrap"><span>Huishouden</span><select id="householdSelect" aria-label="Sonos huishouden"></select></label><label class="select-wrap hidden" id="roomWrap"><span>Afspelen op</span><select id="roomSelect" aria-label="Sonos kamer"></select></label><button id="connectBtn" class="button button-amber">Sonos koppelen <span>↗</span></button><button id="refreshBtn" class="button button-secondary hidden" title="Sonos favorieten en kamers vernieuwen">↻ Vernieuwen</button></div>
+        <div id="sonosVolumePanel" class="sonos-volume hidden" aria-label="Sonos groepsvolume">
+          <div class="sonos-volume-title">
+            <span>VOLUME</span>
+            <span id="sonosVolumeRoom" class="sonos-volume-room"></span>
+          </div>
+          <div class="sonos-volume-line">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 9.5a4 4 0 0 1 0 5"/></svg>
+            <input id="sonosVolumeRange" type="range" min="0" max="100" step="1" value="0" disabled aria-label="Volume van de geselecteerde Sonos-groep"/>
+            <output id="sonosVolumeValue" for="sonosVolumeRange">...</output>
+          </div>
+          <span id="sonosVolumeStatus" class="sonos-volume-status" role="status" aria-live="polite"></span>
+        </div>
       </section>
 
       <section id="nowPlaying" class="now-playing panel ra-paper" aria-live="polite">
