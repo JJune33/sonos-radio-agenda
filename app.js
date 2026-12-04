@@ -12,7 +12,7 @@ function showLogin(){show('loginScreen');show('appScreen',false);show('setupScre
 function showSetup(message){show('setupScreen');show('loginScreen',false);show('appScreen',false);show('logoutBtn',false);$('setupText').textContent=message||'Stel eerst Cloudflare Secrets en de KV-binding in.'}
 function showApp(){show('appScreen');show('loginScreen',false);show('setupScreen',false);show('logoutBtn');updateDate()}
 function updateDate(){const d=new Date();$('dateDay').textContent=d.toLocaleDateString('nl-NL',{day:'numeric'});$('dateMonth').textContent=d.toLocaleDateString('nl-NL',{month:'long',year:'numeric'}).toUpperCase();$('dateWeekday').textContent=DAYS[d.getDay()];$('clock').textContent=d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'});if(state.lastDay!==d.getDay()){state.lastDay=d.getDay();renderTabs();renderList()}}
-function setConnection(connected,message){state.connected=connected;$('trackInfoBtn').disabled=!(connected&&state.groupId);if(!connected)show('nowPlaying',false);$('connection').classList.toggle('online',connected);$('connectionText').textContent=connected?'Sonos gekoppeld':'Sonos niet gekoppeld';$('sonosMessage').textContent=message|| (connected?'Favorieten zijn beschikbaar.':'Log in op Sonos om je favorieten te laden.');show('connectBtn',!connected);show('refreshBtn',connected);show('roomWrap',connected&&state.groups.length>0);show('householdWrap',connected&&state.households.length>1)}
+function setConnection(connected,message){state.connected=connected;$('trackInfoBtn').disabled=!(connected&&state.groupId);if(!connected)show('nowPlaying',false);$('connection').classList.toggle('online',connected);$('connectionText').textContent=connected?'Sonos gekoppeld':'Sonos niet gekoppeld';$('sonosMessage').textContent=message|| (connected?'Favorieten zijn beschikbaar.':'Log in op Sonos om je favorieten te laden.');show('connectBtn',!connected);show('refreshBtn',connected);show('roomWrap',connected&&state.groups.length>0);show('householdWrap',connected&&state.households.length>1);resetSonosVolume()}
 async function loadSchedule(){const result=await api('schedule');state.items=Array.isArray(result.items)?result.items:[];state.revision=result.revision||null;renderTabs();renderList()}
 function listForDay(day){return state.items.filter(x=>x.day==='all'||x.day===String(day)).sort((a,b)=>(a.start||'').localeCompare(b.start||''))}
 function selectedIndex(){return state.view==='today'?new Date().getDay():Number(state.view)}
@@ -22,6 +22,76 @@ function empty(){const e=node('div','empty-state');e.append(node('div','empty-ic
 function inTimeRange(item,day){if(day!==new Date().getDay())return false;const hhmm=new Date().toTimeString().slice(0,5);return item.start<=hhmm&&(!item.end||hhmm<item.end)}
 function programRow(item,day){const row=node('article','program-row');const time=node('div','time-block',item.start);time.append(node('small','',item.end?'tot '+item.end:(item.day==='all'?'dagelijks':'starttijd')));const main=node('div','program-main');main.append(node('h4','',item.name));const sub=node('div','program-sub');sub.append(node('span','',item.favoriteName||'Onbekend station'));if(item.day==='all')sub.append(node('span','','• Iedere dag'));if(inTimeRange(item,day))sub.append(node('span','onair','NU GEPLAND'));main.append(sub);const actions=node('div','program-actions');const play=node('button','play-button','Afspelen');play.type='button';play.disabled=!state.connected||!state.groupId;play.title=play.disabled?'Koppel Sonos en kies een kamer om af te spelen':'Start deze favoriet op Sonos';play.addEventListener('click',()=>playFavorite(item,play));const edit=node('button','subtle-action','✎');edit.type='button';edit.title='Programma wijzigen';edit.setAttribute('aria-label','Programma wijzigen');edit.addEventListener('click',()=>openModal(item));const del=node('button','subtle-action delete','×');del.type='button';del.title='Programma verwijderen';del.setAttribute('aria-label','Programma verwijderen');del.addEventListener('click',()=>removeItem(item.id));actions.append(play,edit,del);row.append(time,main,actions);return row}
 function normalizeFavoriteList(raw){const a=Array.isArray(raw)?raw:(raw?.favorites||raw?.items||raw?.favoriteList?.favorites||raw?.favoriteList?.items||raw?.favoriteList||[]);return Array.isArray(a)?a.filter(f=>f&&f.id).map(f=>({id:safeText(f.id),name:safeText(f.name||f.title||f.id)})):[]}
+
+// Handmatig instelbaar groepsvolume, zonder automatische volume-polling.
+let sonosVolumeGeneration=0;
+let sonosVolumeConfirmed=null;
+function paintSonosVolume(value){
+  const level=Math.min(100,Math.max(0,Number(value)));
+  $('sonosVolumeRange').value=String(level);
+  $('sonosVolumeRange').style.setProperty('--sonos-volume-percent',level+'%');
+  $('sonosVolumeValue').textContent=level+'%';
+}
+function resetSonosVolume(){
+  sonosVolumeGeneration++;
+  sonosVolumeConfirmed=null;
+  const ready=Boolean(state.connected&&state.selectedHousehold&&state.groupId);
+  show('sonosVolumePanel',ready);
+  $('sonosVolumeRange').disabled=true;
+  $('sonosVolumeValue').textContent='...';
+  $('sonosVolumeRange').style.setProperty('--sonos-volume-percent','0%');
+  $('sonosVolumeStatus').textContent=ready?'Volume ophalen...':'';
+  const group=state.groups.find(g=>g.id===state.groupId);
+  $('sonosVolumeRoom').textContent=ready?(group?.name||'Geselecteerde kamer'):'';
+}
+async function loadGroupVolume(){
+  if(!state.connected||!state.selectedHousehold||!state.groupId)return;
+  const generation=sonosVolumeGeneration;
+  const householdId=state.selectedHousehold,groupId=state.groupId;
+  $('sonosVolumeStatus').textContent='Volume ophalen...';
+  $('sonosVolumeRange').disabled=true;
+  try{
+    const result=await api('group-volume?householdId='+encodeURIComponent(householdId)+'&groupId='+encodeURIComponent(groupId));
+    if(generation!==sonosVolumeGeneration||!state.connected||state.selectedHousehold!==householdId||state.groupId!==groupId)return;
+    const value=Number(result.volume);
+    if(!Number.isInteger(value)||value<0||value>100)throw new Error('Ongeldige Sonos-volumewaarde');
+    sonosVolumeConfirmed=value;
+    paintSonosVolume(value);
+    $('sonosVolumeRange').disabled=result.fixed===true;
+    $('sonosVolumeStatus').textContent=result.fixed===true?'Vast volume, niet aanpasbaar':result.muted===true?'Groep is gedempt':'';
+  }catch(err){
+    if(generation!==sonosVolumeGeneration||!state.connected||state.selectedHousehold!==householdId||state.groupId!==groupId)return;
+    $('sonosVolumeRange').disabled=true;
+    $('sonosVolumeValue').textContent='...';
+    $('sonosVolumeStatus').textContent='Volume niet beschikbaar. Vernieuw de kamers om opnieuw te proberen.';
+  }
+}
+async function saveGroupVolume(){
+  const slider=$('sonosVolumeRange');
+  if(slider.disabled||!state.connected||!state.selectedHousehold||!state.groupId)return;
+  const volume=Number(slider.value);
+  if(!Number.isInteger(volume)||volume<0||volume>100||volume===sonosVolumeConfirmed)return;
+  const generation=sonosVolumeGeneration;
+  const householdId=state.selectedHousehold,groupId=state.groupId;
+  slider.disabled=true;
+  $('sonosVolumeStatus').textContent='Volume instellen...';
+  try{
+    await api('group-volume',{method:'POST',body:JSON.stringify({householdId,groupId,volume})});
+    if(generation!==sonosVolumeGeneration||state.selectedHousehold!==householdId||state.groupId!==groupId)return;
+    sonosVolumeConfirmed=volume;
+    paintSonosVolume(volume);
+    $('sonosVolumeStatus').textContent='Volume ingesteld';
+  }catch(err){
+    if(generation!==sonosVolumeGeneration||state.selectedHousehold!==householdId||state.groupId!==groupId)return;
+    if(sonosVolumeConfirmed!==null)paintSonosVolume(sonosVolumeConfirmed);
+    $('sonosVolumeStatus').textContent='Wijziging mislukt';
+    toast('Sonos-volume instellen mislukt: '+err.message,true);
+  }finally{
+    if(generation===sonosVolumeGeneration&&state.connected&&state.selectedHousehold===householdId&&state.groupId===groupId){
+      slider.disabled=false;
+    }
+  }
+}
 
 function playbackText(value){
   const labels={PLAYBACK_STATE_PLAYING:'Speelt',PLAYBACK_STATE_PAUSED:'Gepauzeerd',PLAYBACK_STATE_BUFFERING:'Laden',PLAYBACK_STATE_IDLE:'Inactief'};
@@ -246,7 +316,7 @@ async function requestTrackInfo(){
   }
 }
 
-async function loadSonos(){setConnection(false,'Sonos-favorieten ophalen...');try{const householdsResult=await api('households');const households=householdsResult.households||[];state.households=households;if(!households.length){setConnection(false,'Er zijn geen Sonos-huishoudens gevonden.');return}if(!households.some(h=>h.id===state.selectedHousehold))state.selectedHousehold=households[0].id;const hs=$('householdSelect');hs.replaceChildren();households.forEach(h=>{const opt=node('option','',h.name||h.id);opt.value=h.id;hs.append(opt)});hs.value=state.selectedHousehold;localStorage.setItem('radio_household',state.selectedHousehold);const result=await api('sonos?householdId='+encodeURIComponent(state.selectedHousehold));state.groups=Array.isArray(result.groups)?result.groups:[];state.favorites=normalizeFavoriteList(result.favorites);if(!state.groups.some(g=>g.id===state.groupId))state.groupId=state.groups[0]?.id||'';localStorage.setItem('radio_group',state.groupId);const rs=$('roomSelect');rs.replaceChildren();state.groups.forEach(g=>{const opt=node('option','',g.name||g.id);opt.value=g.id;rs.append(opt)});rs.value=state.groupId;setConnection(true,`${state.favorites.length} favorieten beschikbaar • ${state.groups.length} kamers / groepen`);if(!state.groups.length)toast('Geen actieve Sonos-groepen gevonden.',true);renderList();void updateNowPlaying()}catch(err){setConnection(false,err.message);if(!/niet gekoppeld|Log eerst/.test(err.message))toast(err.message,true);renderList()}}
+async function loadSonos(){setConnection(false,'Sonos-favorieten ophalen...');try{const householdsResult=await api('households');const households=householdsResult.households||[];state.households=households;if(!households.length){setConnection(false,'Er zijn geen Sonos-huishoudens gevonden.');return}if(!households.some(h=>h.id===state.selectedHousehold))state.selectedHousehold=households[0].id;const hs=$('householdSelect');hs.replaceChildren();households.forEach(h=>{const opt=node('option','',h.name||h.id);opt.value=h.id;hs.append(opt)});hs.value=state.selectedHousehold;localStorage.setItem('radio_household',state.selectedHousehold);const result=await api('sonos?householdId='+encodeURIComponent(state.selectedHousehold));state.groups=Array.isArray(result.groups)?result.groups:[];state.favorites=normalizeFavoriteList(result.favorites);if(!state.groups.some(g=>g.id===state.groupId))state.groupId=state.groups[0]?.id||'';localStorage.setItem('radio_group',state.groupId);const rs=$('roomSelect');rs.replaceChildren();state.groups.forEach(g=>{const opt=node('option','',g.name||g.id);opt.value=g.id;rs.append(opt)});rs.value=state.groupId;setConnection(true,`${state.favorites.length} favorieten beschikbaar • ${state.groups.length} kamers / groepen`);if(!state.groups.length)toast('Geen actieve Sonos-groepen gevonden.',true);renderList();void updateNowPlaying();void loadGroupVolume()}catch(err){setConnection(false,err.message);if(!/niet gekoppeld|Log eerst/.test(err.message))toast(err.message,true);renderList()}}
 function updateFavoriteSelect(value=''){const sel=$('favoriteSelect');sel.replaceChildren();const base=node('option','','Kies je Sonos-favoriet');base.value='';sel.append(base);for(const fav of state.favorites){const o=node('option','',fav.name);o.value=fav.id;sel.append(o)}if(value&&!state.favorites.some(f=>f.id===value)){const opt=node('option','','Oud favoriet (niet meer bij Sonos)');opt.value=value;sel.append(opt)}sel.value=value}
 function openModal(item){$('programForm').reset();$('editId').value=item?.id||'';$('modalTitle').textContent=item?'Programma wijzigen':'Programma toevoegen';$('programName').value=item?.name||'';$('daySelect').value=item?.day||(state.view==='week'?'1':String(selectedIndex()));$('startTime').value=item?.start||'08:00';$('endTime').value=item?.end||'';updateFavoriteSelect(item?.favoriteId||'');$('formError').textContent='';show('modal');$('programName').focus();document.body.style.overflow='hidden';if(!state.connected)toast('Koppel eerst Sonos om favorieten te selecteren.',true)}
 function closeModal(){show('modal',false);document.body.style.overflow=''}
@@ -259,6 +329,8 @@ $('loginForm').addEventListener('submit',async ev=>{ev.preventDefault();$('login
 $('logoutBtn').addEventListener('click',async()=>{try{await api('logout',{method:'POST',body:'{}'});}catch{}showLogin()});
 $('connectBtn').addEventListener('click',()=>{location.href='/api/oauth/start'});
 $('refreshBtn').addEventListener('click',loadSonos);
+$('sonosVolumeRange').addEventListener('input',e=>paintSonosVolume(e.target.value));
+$('sonosVolumeRange').addEventListener('change',()=>void saveGroupVolume());
 $('trackInfoBtn').addEventListener('click',requestTrackInfo);
 $('lyricsLookupBtn').addEventListener('click',requestLyrics);
 $('artistInfoBtn').addEventListener('click',requestArtistInfo);
@@ -267,7 +339,7 @@ $('closeTrackPopupBottom').addEventListener('click',closeTrackPopup);
 $('trackPopup').addEventListener('click',e=>{if(e.target===$('trackPopup'))closeTrackPopup()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('trackPopup').classList.contains('hidden'))closeTrackPopup()});
 $('householdSelect').addEventListener('change',async e=>{state.selectedHousehold=e.target.value;state.groupId='';localStorage.setItem('radio_household',state.selectedHousehold);await loadSonos()});
-$('roomSelect').addEventListener('change',e=>{state.groupId=e.target.value;localStorage.setItem('radio_group',state.groupId);$('trackInfoBtn').disabled=!(state.connected&&state.groupId);if(!$('trackPopup').classList.contains('hidden'))closeTrackPopup();void updateNowPlaying()});
+$('roomSelect').addEventListener('change',e=>{state.groupId=e.target.value;localStorage.setItem('radio_group',state.groupId);$('trackInfoBtn').disabled=!(state.connected&&state.groupId);if(!$('trackPopup').classList.contains('hidden'))closeTrackPopup();resetSonosVolume();void updateNowPlaying();void loadGroupVolume()});
 $('addBtn').addEventListener('click',()=>openModal());$('closeModal').addEventListener('click',closeModal);$('cancelModal').addEventListener('click',closeModal);$('modal').addEventListener('click',e=>{if(e.target===$('modal'))closeModal()});$('programForm').addEventListener('submit',saveProgram);document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 setInterval(()=>{if(!$('appScreen').classList.contains('hidden')){const old=state.lastMinute;const now=new Date().toTimeString().slice(0,5);updateDate();if(now!==old){state.lastMinute=now;renderList()}}},15000);
 setInterval(()=>{if(!document.hidden&&state.connected)void updateNowPlaying()},90000);
